@@ -61,7 +61,9 @@ export default function LoginForm() {
         const isAdmin = await checkAdminStatus(data.user.id);
         if (!isAdmin) {
           // Sign out the user and show error
-          await supabase.auth.signOut();
+          // scope 'local': a non-admin who tries the panel must not have
+          // their sessions on the main site (phone, TV, laptop) revoked.
+          await supabase.auth.signOut({ scope: "local" });
           setError("Access Denied: You are not authorized to access this admin panel. Only authorized administrators can access this panel.");
         } else {
           // Success - redirect to dashboard or home

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation'
-import type { User } from '@supabase/supabase-js'
+import type { Session, User } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
 
@@ -28,6 +28,23 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 // Legacy key that used to hold a copy of the Supabase session (see initAuth)
 const LEGACY_SESSION_KEY = 'katiwatch-auth-session'
+
+/**
+ * Ask the server to re-send the session cookies in a Set-Cookie header so
+ * Safari doesn't expire them after 7 days (see app/api/auth/persist/route.ts).
+ *
+ * Only done when the access token has at least 5 minutes left: the browser
+ * refreshes ~90s before expiry, so this request can never race a refresh and
+ * echo back an already-rotated refresh token.
+ */
+const PERSIST_MIN_SECONDS_LEFT = 5 * 60
+function persistSessionCookies(session: Session | null) {
+  if (!session?.expires_at) return
+  const secondsLeft = session.expires_at - Math.floor(Date.now() / 1000)
+  if (secondsLeft < PERSIST_MIN_SECONDS_LEFT) return
+  fetch('/api/auth/persist', { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
+    .catch(() => {}) // best effort; the session still works without it
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
@@ -142,6 +159,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return
         }
 
+        // The browser has just written (or loaded) the session cookies:
+        // re-issue them from the server so Safari keeps them past 7 days.
+        if (
+          event === 'INITIAL_SESSION' ||
+          event === 'SIGNED_IN' ||
+          event === 'TOKEN_REFRESHED' ||
+          event === 'USER_UPDATED'
+        ) {
+          persistSessionCookies(session)
+        }
+
         if (event === 'INITIAL_SESSION') {
           // Handled primarily by initAuth, but we can set state here if it's available
           if (session?.user) {
@@ -199,9 +227,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         provider: 'google',
         options: {
           redirectTo: redirectUrl,
+          // 'select_account' shows Google's one-tap account picker instead of
+          // the full permission screen on every login. access_type 'offline'
+          // was removed: it only asks Google for its own refresh token
+          // (provider_refresh_token), which this app never uses. Our login
+          // session is kept alive by Supabase's refresh token, not Google's.
           queryParams: {
-            access_type: 'offline',
-            prompt: 'consent'
+            prompt: 'select_account'
           }
         }
       })

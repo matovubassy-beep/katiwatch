@@ -106,7 +106,8 @@ function AdminPanelLayoutInner({ children }: AdminPanelLayoutProps) {
 
   const handleLogout = async () => {
     try {
-      await supabase.auth.signOut();
+      // scope 'local': only end the panel session, not the admin's other devices.
+      await supabase.auth.signOut({ scope: "local" });
       router.push("/login");
     } catch (error) {
       console.error("Error logging out:", error);
